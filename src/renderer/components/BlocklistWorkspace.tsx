@@ -3,6 +3,7 @@ import React, {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -66,6 +67,10 @@ export interface BlocklistWorkspaceHandle {
   clearDrilldown: () => void;
   hasDrilldown: () => boolean;
   openDrilldownForSearch: (query: string) => void;
+  focusItem: (
+    target: { path: string; name?: string },
+    options?: { moveDomFocus?: boolean; scrollBehavior?: ScrollBehavior },
+  ) => boolean;
   refresh: () => Promise<void>;
 }
 
@@ -315,6 +320,12 @@ export const BlocklistWorkspace = forwardRef<BlocklistWorkspaceHandle, Blocklist
     const ledgerSentinelRef = useRef<HTMLDivElement | null>(null);
     const trashSentinelRef = useRef<HTMLDivElement | null>(null);
     const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+    const cardRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+    const pendingFocusRef = useRef<{
+      path: string;
+      moveDomFocus: boolean;
+      scrollBehavior: ScrollBehavior;
+    } | null>(null);
 
     const rulesState: ExclusionRulesState = useMemo(
       () => ({
@@ -647,6 +658,33 @@ export const BlocklistWorkspace = forwardRef<BlocklistWorkspaceHandle, Blocklist
       }
     }, []);
 
+    const applyCardFocus = useCallback(
+      (
+        itemPath: string,
+        options?: { moveDomFocus?: boolean; scrollBehavior?: ScrollBehavior },
+      ): boolean => {
+        const el = cardRefs.current.get(itemPath);
+        if (!el) return false;
+        el.scrollIntoView({
+          block: "nearest",
+          behavior: options?.scrollBehavior ?? "instant",
+        });
+        if (options?.moveDomFocus) {
+          el.focus({ preventScroll: true });
+        }
+        return true;
+      },
+      [],
+    );
+
+    useLayoutEffect(() => {
+      const pending = pendingFocusRef.current;
+      if (!pending) return;
+      if (applyCardFocus(pending.path, pending)) {
+        pendingFocusRef.current = null;
+      }
+    }, [visibleTrashCount, trashImages, drilldownMatches, applyCardFocus]);
+
     useImperativeHandle(
       ref,
       () => ({
@@ -665,9 +703,56 @@ export const BlocklistWorkspace = forwardRef<BlocklistWorkspaceHandle, Blocklist
         clearDrilldown: () => setDrilldown(null),
         hasDrilldown: () => drilldown !== null,
         openDrilldownForSearch,
+        focusItem: (target, options) => {
+          const matchedPath = cardRefs.current.has(target.path)
+            ? target.path
+            : target.name
+              ? (drilldown ? drilldownMatches : trashImages).find(
+                  (item) => item.name === target.name,
+                )?.path ?? target.path
+              : target.path;
+          if (applyCardFocus(matchedPath, options)) {
+            pendingFocusRef.current = null;
+            return true;
+          }
+          if (!drilldown && tab === "recoverable") {
+            const idx = trashImages.findIndex(
+              (item) =>
+                item.path === target.path ||
+                (Boolean(target.name) && item.name === target.name),
+            );
+            if (idx >= 0) {
+              pendingFocusRef.current = {
+                path: trashImages[idx].path,
+                moveDomFocus: Boolean(options?.moveDomFocus),
+                scrollBehavior: options?.scrollBehavior ?? "instant",
+              };
+              if (idx >= visibleTrashCount) {
+                setVisibleTrashCount(
+                  Math.min(
+                    trashImages.length,
+                    Math.ceil((idx + 1) / TRASH_BATCH_SIZE) * TRASH_BATCH_SIZE,
+                  ),
+                );
+              }
+              return true;
+            }
+          }
+          return false;
+        },
         refresh: loadBlocklistData,
       }),
-      [popDrilldown, drilldown, openDrilldownForSearch, loadBlocklistData],
+      [
+        popDrilldown,
+        drilldown,
+        drilldownMatches,
+        openDrilldownForSearch,
+        applyCardFocus,
+        tab,
+        trashImages,
+        visibleTrashCount,
+        loadBlocklistData,
+      ],
     );
 
     const recoverableCount = trashImages.length;
@@ -995,6 +1080,10 @@ export const BlocklistWorkspace = forwardRef<BlocklistWorkspaceHandle, Blocklist
                     {drilldownMatches.map((img) => (
                       <div
                         key={`drill-img-${img.path}`}
+                        ref={(node) => {
+                          if (node) cardRefs.current.set(img.path, node);
+                          else cardRefs.current.delete(img.path);
+                        }}
                         data-path={img.path}
                         role="button"
                         tabIndex={0}
@@ -1090,6 +1179,10 @@ export const BlocklistWorkspace = forwardRef<BlocklistWorkspaceHandle, Blocklist
                 {trashImages.slice(0, visibleTrashCount).map((item) => (
                   <div
                     key={`trash-${item.name}`}
+                    ref={(node) => {
+                      if (node) cardRefs.current.set(item.path, node);
+                      else cardRefs.current.delete(item.path);
+                    }}
                     data-path={item.path}
                     role="button"
                     tabIndex={0}

@@ -58,6 +58,7 @@ export function reviewScopeKey(purities: readonly Purity[], orientation: Orienta
 
 export interface ReviewWorkspaceHandle {
   moveSelection: (delta: -1 | 1) => void;
+  selectByPath: (itemPath: string) => boolean;
   decideCurrent: (action: "keep" | "ban") => Promise<void>;
   openCurrentInLightbox: () => void;
   getCurrentItem: () => ReviewCandidateItem | null;
@@ -756,6 +757,14 @@ export const ReviewWorkspace = forwardRef<ReviewWorkspaceHandle, ReviewWorkspace
       ref,
       () => ({
         moveSelection,
+        selectByPath: (itemPath) => {
+          const idx = activeItems.findIndex((item) => item.path === itemPath);
+          if (idx < 0) return false;
+          selectedPathRef.current = itemPath;
+          setExitIntent("fade");
+          setSelectedIndex(idx);
+          return true;
+        },
         decideCurrent: async (action) => {
           if (currentItem) {
             await decideItem(currentItem, action);

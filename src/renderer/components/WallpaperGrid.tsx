@@ -36,9 +36,24 @@ function sameItems(left: ImageItem[], right: ImageItem[]): boolean {
   );
 }
 
+export interface WallpaperGridFocusTarget {
+  path: string;
+  name?: string;
+  fallbackIndex?: number;
+}
+
+export interface WallpaperGridFocusOptions {
+  moveDomFocus?: boolean;
+  scrollBehavior?: ScrollBehavior;
+}
+
 export interface WallpaperGridHandle {
   navigateByKey: (key: "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight") => void;
   locateCurrent: () => Promise<boolean>;
+  focusItem: (
+    target: WallpaperGridFocusTarget,
+    options?: WallpaperGridFocusOptions,
+  ) => boolean;
   jumpToTop: () => void;
   jumpToBottom: () => void;
   getFocusedItem: () => ImageItem | null;
@@ -563,6 +578,29 @@ export const WallpaperGrid = memo(forwardRef<WallpaperGridHandle, WallpaperGridP
             }
           }
           return false;
+        },
+        focusItem: (target, options) => {
+          if (filteredItems.length === 0) return false;
+          let idx = filteredItems.findIndex((item) => item.path === target.path);
+          if (idx < 0 && target.name) {
+            idx = filteredItems.findIndex((item) => item.name === target.name);
+          }
+          if (idx < 0 && typeof target.fallbackIndex === "number") {
+            idx = Math.max(0, Math.min(filteredItems.length - 1, target.fallbackIndex));
+          }
+          if (idx < 0) return false;
+          setFocusedIndex(idx);
+          const item = filteredItems[idx];
+          const el = item ? cardRefs.current.get(item.path) : undefined;
+          if (!el) return false;
+          el.scrollIntoView({
+            block: "nearest",
+            behavior: options?.scrollBehavior ?? "instant",
+          });
+          if (options?.moveDomFocus) {
+            el.focus({ preventScroll: true });
+          }
+          return true;
         },
         jumpToTop: () => {
           scrollRef.current?.scrollTo({ top: 0, behavior: scrollMotion() });
