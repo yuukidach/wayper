@@ -1,9 +1,13 @@
+import type { GallerySort, SortOrder } from "../../shared/types";
+
 export type GalleryDensity = "compact" | "standard" | "gallery";
 export type GalleryFraming = "fill" | "matte";
 
 export interface GalleryPreferences {
   density: GalleryDensity;
   framing: GalleryFraming;
+  sort: GallerySort;
+  order: SortOrder;
 }
 
 const STORAGE_KEY = "wayper.galleryPrefs.v1";
@@ -11,7 +15,17 @@ const STORAGE_KEY = "wayper.galleryPrefs.v1";
 export const DEFAULT_GALLERY_PREFS: GalleryPreferences = {
   density: "standard",
   framing: "fill",
+  sort: "date",
+  order: "desc",
 };
+
+export function nextRandomSeed(previous?: number): number {
+  let seed = Math.floor(Math.random() * 0x7fffffff) || 1;
+  if (previous !== undefined && seed === previous) {
+    seed = (seed % 0x7ffffffe) + 1;
+  }
+  return seed;
+}
 
 export function loadGalleryPreferences(): GalleryPreferences {
   if (typeof window === "undefined") return DEFAULT_GALLERY_PREFS;
@@ -24,7 +38,10 @@ export function loadGalleryPreferences(): GalleryPreferences {
         ? parsed.density
         : "standard";
     const framing: GalleryFraming = parsed.framing === "matte" ? "matte" : "fill";
-    return { density, framing };
+    const sort: GallerySort =
+      parsed.sort === "random" || parsed.sort === "popularity" ? parsed.sort : "date";
+    const order: SortOrder = parsed.order === "asc" ? "asc" : "desc";
+    return { density, framing, sort, order };
   } catch {
     return DEFAULT_GALLERY_PREFS;
   }

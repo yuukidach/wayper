@@ -17,7 +17,7 @@ import {
   MonitorUp,
   ThumbsDown,
 } from "lucide-react";
-import type { ImageItem, Orientation, Purity } from "../../shared/types";
+import type { GallerySort, ImageItem, Orientation, Purity, SortOrder } from "../../shared/types";
 import { casefold } from "../../shared/tags";
 import type { GalleryDensity, GalleryFraming } from "../lib/gallery-prefs";
 import { prewarmLightboxPreview } from "../lib/lightbox-preview";
@@ -70,6 +70,9 @@ interface WallpaperGridProps {
   orientation: Orientation;
   density?: GalleryDensity;
   framing?: GalleryFraming;
+  sort?: GallerySort;
+  sortOrder?: SortOrder;
+  sortSeed?: number;
   activeImagePath: string | null;
   searchQuery: string;
   searchMatches: Set<string> | null;
@@ -95,6 +98,9 @@ export const WallpaperGrid = memo(forwardRef<WallpaperGridHandle, WallpaperGridP
       orientation,
       density = "standard",
       framing = "fill",
+      sort = "date",
+      sortOrder = "desc",
+      sortSeed = 0,
       activeImagePath,
       searchQuery,
       searchMatches,
@@ -112,6 +118,8 @@ export const WallpaperGrid = memo(forwardRef<WallpaperGridHandle, WallpaperGridP
     ref,
   ) => {
     const purityParam = useMemo(() => [...purities].sort().join(","), [purities]);
+    const effectiveSeed = sort === "random" ? sortSeed : 0;
+    const sortKey = sort === "random" ? `random:${effectiveSeed}` : `${sort}:${sortOrder}`;
     const [allItems, setAllItems] = useState<ImageItem[]>([]);
     const [nextOffset, setNextOffset] = useState<number | null>(null);
     const [initialLoading, setInitialLoading] = useState<boolean>(true);
@@ -122,18 +130,21 @@ export const WallpaperGrid = memo(forwardRef<WallpaperGridHandle, WallpaperGridP
       mode: "pool" | "favorites";
       purityParam: string;
       orientation: Orientation;
+      sortKey: string;
       epoch: number;
     }>({
       mode,
       purityParam,
       orientation,
+      sortKey,
       epoch: 0,
     });
     const contextPending =
       initialLoading ||
       shown.mode !== mode ||
       shown.purityParam !== purityParam ||
-      shown.orientation !== orientation;
+      shown.orientation !== orientation ||
+      shown.sortKey !== sortKey;
     const [loadingMore, setLoadingMore] = useState<boolean>(false);
     const [focusedIndex, setFocusedIndex] = useState<number>(-1);
 
@@ -187,6 +198,7 @@ export const WallpaperGrid = memo(forwardRef<WallpaperGridHandle, WallpaperGridP
           mode,
           purityParam,
           orientation,
+          sortKey,
           epoch: prev.epoch + 1,
         }));
         scrollRef.current?.scrollTo({ top: 0 });
@@ -198,6 +210,9 @@ export const WallpaperGrid = memo(forwardRef<WallpaperGridHandle, WallpaperGridP
           orient: orientation,
           offset: 0,
           limit: PAGE_SIZE,
+          sort,
+          order: sortOrder,
+          seed: effectiveSeed,
         });
         if (seq !== contextSeqRef.current) return;
         setAllItems(page.items ?? []);
@@ -221,7 +236,7 @@ export const WallpaperGrid = memo(forwardRef<WallpaperGridHandle, WallpaperGridP
           setInitialLoading(false);
         }
       }
-    }, [mode, purityParam, orientation]);
+    }, [mode, purityParam, orientation, sort, sortOrder, effectiveSeed, sortKey]);
 
     useEffect(() => {
       void loadFirstPage();
@@ -261,6 +276,9 @@ export const WallpaperGrid = memo(forwardRef<WallpaperGridHandle, WallpaperGridP
             orient: orientation,
             offset: cursor,
             limit: wanted - fetched.length,
+            sort,
+            order: sortOrder,
+            seed: effectiveSeed,
           });
           if (contextSeq !== contextSeqRef.current || seq !== reconcileSeqRef.current) return;
           fetched.push(...(page.items ?? []));
@@ -277,7 +295,7 @@ export const WallpaperGrid = memo(forwardRef<WallpaperGridHandle, WallpaperGridP
         setAllItems(next);
       }
       setNextOffset(cursor);
-    }, [mode, purityParam, orientation, captureLayout]);
+    }, [mode, purityParam, orientation, sort, sortOrder, effectiveSeed, captureLayout]);
 
     useEffect(() => {
       if (lastRefreshTokenRef.current === refreshToken) return;
@@ -300,6 +318,9 @@ export const WallpaperGrid = memo(forwardRef<WallpaperGridHandle, WallpaperGridP
           orient: orientation,
           offset: nextOffset,
           limit: PAGE_SIZE,
+          sort,
+          order: sortOrder,
+          seed: effectiveSeed,
         });
         if (seq !== contextSeqRef.current) return null;
         const incoming = page.items ?? [];
@@ -319,7 +340,7 @@ export const WallpaperGrid = memo(forwardRef<WallpaperGridHandle, WallpaperGridP
           setLoadingMore(false);
         }
       }
-    }, [mode, purityParam, orientation, nextOffset]);
+    }, [mode, purityParam, orientation, sort, sortOrder, effectiveSeed, nextOffset]);
 
     // When client-side search/filter is active, automatically fetch any remaining pages
     const hasFilter = searchMatches !== null || Boolean(searchQuery.trim());
@@ -341,6 +362,9 @@ export const WallpaperGrid = memo(forwardRef<WallpaperGridHandle, WallpaperGridP
               orient: orientation,
               offset: cursor,
               limit: PAGE_SIZE,
+              sort,
+              order: sortOrder,
+              seed: effectiveSeed,
             });
             if (cancelled || seq !== contextSeqRef.current) return;
             accumulated.push(...(page.items ?? []));
@@ -368,7 +392,7 @@ export const WallpaperGrid = memo(forwardRef<WallpaperGridHandle, WallpaperGridP
       return () => {
         cancelled = true;
       };
-    }, [hasFilter, nextOffset, contextPending, mode, purityParam, orientation]);
+    }, [hasFilter, nextOffset, contextPending, mode, purityParam, orientation, sort, sortOrder, effectiveSeed]);
 
     // IntersectionObserver for smooth infinite scroll
     useEffect(() => {
@@ -540,6 +564,9 @@ export const WallpaperGrid = memo(forwardRef<WallpaperGridHandle, WallpaperGridP
                   orient: orientation,
                   offset: cursor,
                   limit: PAGE_SIZE,
+                  sort,
+                  order: sortOrder,
+                  seed: effectiveSeed,
                 });
                 if (seq !== contextSeqRef.current) return false;
                 const pageItems = page.items ?? [];
@@ -655,6 +682,9 @@ export const WallpaperGrid = memo(forwardRef<WallpaperGridHandle, WallpaperGridP
         mode,
         purityParam,
         orientation,
+        sort,
+        sortOrder,
+        effectiveSeed,
         removeCard,
         reconcile,
         onOpenLightbox,

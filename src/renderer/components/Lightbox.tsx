@@ -889,6 +889,20 @@ const LightboxView: React.FC<Omit<LightboxProps, "session"> & { session: Lightbo
                             .filter(Boolean)
                             .join(" · ") || "—",
                         ],
+                        [
+                          t("Popularity"),
+                          [
+                            typeof metadata?.favorites === "number" &&
+                            Number.isFinite(metadata.favorites)
+                              ? `${metadata.favorites.toLocaleString()} ${t("favs")}`
+                              : undefined,
+                            typeof metadata?.views === "number" && Number.isFinite(metadata.views)
+                              ? `${metadata.views.toLocaleString()} ${t("views")}`
+                              : undefined,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ") || "—",
+                        ],
                       ] as Array<[string, string]>
                     ).map(([label, value]) => (
                       <div key={label} className="flex h-9 items-center justify-between gap-4">

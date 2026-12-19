@@ -6,17 +6,20 @@ import type {
   ConfigPatchPayload,
   ConfigPayload,
   DiskUsageResponse,
+  GallerySort,
   ImageItem,
   ImageMetadata,
   ImagePage,
   MonitorInfo,
   Purity,
   SearchResponse,
+  SortOrder,
   StatusResponse,
   UpdateCheckResponse,
   WayperPushEvent,
 } from "../shared/types";
 import { AutostartError, setAutostart, type AutostartCommand } from "./autostart";
+import { codePointCompare } from "./catalog";
 import {
   detectMonitors,
   detectMonitorsAsync,
@@ -157,6 +160,39 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function normalizeGallerySort(raw: unknown): GallerySort {
+  if (raw === "random" || raw === "popularity") return raw;
+  return "date";
+}
+
+function normalizeSortOrder(raw: unknown): SortOrder {
+  return raw === "asc" ? "asc" : "desc";
+}
+
+/**
+ * Deterministic 32-bit FNV-1a + Murmur3 finalizer rank so seeded random pages
+ * remain stable across infinite scroll and single-card removals.
+ */
+export function seededRank(name: string, seed: number): number {
+  let h = (0x811c9dc5 ^ (seed >>> 0)) >>> 0;
+  for (let i = 0; i < name.length; i += 1) {
+    h ^= name.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x85ebca6b) >>> 0;
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35) >>> 0;
+  h ^= h >>> 16;
+  return h >>> 0;
+}
+
+interface CachedDirImageRecord {
+  mtimeMs: number;
+  file: string;
+  name: string;
+}
+
 export class WayperService {
   private readonly rotation: AutoRotationService | null;
   private readonly emit: (event: WayperPushEvent) => void;
@@ -169,7 +205,7 @@ export class WayperService {
   private cachedMetadataToken = "";
   private readonly imageDirCache = new Map<
     string,
-    { token: StatToken; records: Array<{ mtimeMs: number; file: string }> }
+    { token: StatToken; records: CachedDirImageRecord[] }
   >();
   private blocklistCache: { token: string; payload: Omit<BlocklistResponse, "images"> } | null =
     null;
@@ -255,7 +291,7 @@ export class WayperService {
     this.ruleSuggestionCache.clear();
   }
 
-  private cachedDirImages(directory: string): Array<{ mtimeMs: number; file: string }> {
+  private cachedDirImages(directory: string): CachedDirImageRecord[] {
     const token = statToken(directory);
     if (token === "0:0:0") {
       this.imageDirCache.delete(directory);
@@ -263,15 +299,17 @@ export class WayperService {
     }
     const cached = this.imageDirCache.get(directory);
     if (cached && cached.token === token) return cached.records;
-    const records: Array<{ mtimeMs: number; file: string }> = [];
+    const records: CachedDirImageRecord[] = [];
     for (const file of listImagesInDir(directory)) {
       try {
-        records.push({ mtimeMs: fs.statSync(file).mtimeMs, file });
+        records.push({ mtimeMs: fs.statSync(file).mtimeMs, file, name: path.basename(file) });
       } catch {
         // The file disappeared between listing and stat.
       }
     }
-    records.sort((left, right) => right.mtimeMs - left.mtimeMs);
+    records.sort(
+      (left, right) => right.mtimeMs - left.mtimeMs || codePointCompare(left.name, right.name),
+    );
     this.imageDirCache.set(directory, { token, records });
     return records;
   }
@@ -459,9 +497,8 @@ export class WayperService {
       purities,
       orientation ? [orientation] : ALL_ORIENTATIONS,
       (directory) =>
-        this.cachedDirImages(directory).filter(
-          (entry) => !isBlacklisted(config, path.basename(entry.file)),
-        ).length,
+        this.cachedDirImages(directory).filter((entry) => !isBlacklisted(config, entry.name))
+          .length,
     );
     const blocklistCount = listBlacklist(config).length;
     const recoverableCount =
@@ -821,6 +858,9 @@ export class WayperService {
     orient?: string;
     offset?: number;
     limit?: number;
+    sort?: GallerySort | string;
+    order?: SortOrder | string;
+    seed?: number;
   }): ImagePage {
     const config = this.getConfig(false);
     const offset = Math.max(0, Math.trunc(Number(params?.offset ?? 0)) || 0);
@@ -849,33 +889,89 @@ export class WayperService {
     }
 
     const favorites = mode === "favorites";
+    const sort = normalizeGallerySort(params?.sort);
+    const order = normalizeSortOrder(params?.order);
     const orientations = isOrientation(params?.orient) ? [params.orient] : ALL_ORIENTATIONS;
-    const records: Array<{ mtimeMs: number; file: string }> = [];
+    const records: CachedDirImageRecord[] = [];
     for (const purity of parsePurities(params?.purity ?? "sfw")) {
       for (const orientation of orientations) {
         const directory = favorites
           ? favoritesDir(config.download_dir, purity, orientation)
           : poolDir(config.download_dir, purity, orientation);
         for (const entry of this.cachedDirImages(directory)) {
-          if (!isBlacklisted(config, path.basename(entry.file))) {
+          if (!isBlacklisted(config, entry.name)) {
             records.push(entry);
           }
         }
       }
     }
-    records.sort((left, right) => right.mtimeMs - left.mtimeMs);
+
+    let orderedFiles: CachedDirImageRecord[];
+    if (sort === "random") {
+      const rawSeed = Number(params?.seed ?? 0);
+      const seed = Number.isFinite(rawSeed) ? Math.trunc(rawSeed) >>> 0 : 0;
+      orderedFiles = records
+        .map((record) => ({ record, rank: seededRank(record.name, seed) }))
+        .sort(
+          (left, right) =>
+            left.rank - right.rank || codePointCompare(left.record.name, right.record.name),
+        )
+        .map((item) => item.record);
+    } else if (sort === "popularity") {
+      const metadataMap = this.metadata();
+      const dir = order === "asc" ? 1 : -1;
+      orderedFiles = records
+        .map((record) => {
+          const meta = metadataMap[record.name];
+          const favs =
+            typeof meta?.favorites === "number" && Number.isFinite(meta.favorites)
+              ? meta.favorites
+              : null;
+          const views =
+            typeof meta?.views === "number" && Number.isFinite(meta.views) ? meta.views : null;
+          return {
+            record,
+            hasPopularity: favs !== null || views !== null,
+            favs: favs ?? 0,
+            views: views ?? 0,
+          };
+        })
+        .sort((left, right) => {
+          if (left.hasPopularity !== right.hasPopularity) {
+            return left.hasPopularity ? -1 : 1;
+          }
+          if (left.hasPopularity) {
+            const favDiff = (left.favs - right.favs) * dir;
+            if (favDiff !== 0) return favDiff;
+            const viewDiff = (left.views - right.views) * dir;
+            if (viewDiff !== 0) return viewDiff;
+          }
+          return (
+            right.record.mtimeMs - left.record.mtimeMs ||
+            codePointCompare(left.record.name, right.record.name)
+          );
+        })
+        .map((item) => item.record);
+    } else {
+      const dir = order === "asc" ? 1 : -1;
+      orderedFiles = records.sort(
+        (left, right) =>
+          (left.mtimeMs - right.mtimeMs) * dir || codePointCompare(left.name, right.name),
+      );
+    }
+
     const root = path.resolve(config.download_dir);
-    const items: ImageItem[] = records.slice(offset, offset + limit).map(({ file }) => {
+    const items: ImageItem[] = orderedFiles.slice(offset, offset + limit).map(({ file, name }) => {
       const parent = path.basename(path.dirname(file));
       return {
         path: toPosix(path.relative(root, path.resolve(file))),
-        name: path.basename(file),
+        name,
         is_favorite: favorites,
         orientation: isOrientation(parent) ? parent : null,
       };
     });
     const next = offset + items.length;
-    return { items, total: records.length, next_offset: next >= records.length ? null : next };
+    return { items, total: orderedFiles.length, next_offset: next >= orderedFiles.length ? null : next };
   }
 
   getImageMetadata(filenameOrPath: string): ImageMetadata | null {
