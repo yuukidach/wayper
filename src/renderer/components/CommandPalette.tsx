@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  Clock,
   Command,
+  Flame,
   Frame,
   Grid2X2,
   Heart,
@@ -12,6 +14,7 @@ import {
   Search,
   Settings2,
   ShieldBan,
+  Shuffle,
   SkipBack,
   SkipForward,
   Sparkles,
@@ -20,7 +23,7 @@ import {
 } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { casefold } from "../../shared/tags";
-import type { GalleryMode } from "../../shared/types";
+import type { GalleryMode, GallerySort, SortOrder } from "../../shared/types";
 import type { GalleryDensity, GalleryFraming } from "../lib/gallery-prefs";
 import { motionTransition } from "../lib/motion";
 
@@ -30,6 +33,8 @@ export interface CommandPaletteProps {
   mode: GalleryMode;
   density: GalleryDensity;
   framing: GalleryFraming;
+  sort: GallerySort;
+  sortOrder: SortOrder;
   rotationOff: boolean;
   rotationPaused: boolean;
   onClose: () => void;
@@ -41,6 +46,7 @@ export interface CommandPaletteProps {
   onToggleRotation: () => void;
   onCycleDensity: () => void;
   onToggleFraming: () => void;
+  onSelectSort: (sort: GallerySort) => void;
   onRetrainModel: () => void;
 }
 
@@ -63,6 +69,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   t,
   density,
   framing,
+  sort,
+  sortOrder,
   rotationOff,
   rotationPaused,
   onClose,
@@ -74,6 +82,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onToggleRotation,
   onCycleDensity,
   onToggleFraming,
+  onSelectSort,
   onRetrainModel,
 }) => {
   const reducedMotion = useReducedMotion();
@@ -99,6 +108,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         ? t("Gallery")
         : t("Standard");
   const framingLabel = framing === "matte" ? t("Matte") : t("Fill");
+  const dateSortDetail =
+    sort === "date" ? (sortOrder === "desc" ? t("Newest") : t("Oldest")) : undefined;
+  const randomSortDetail = sort === "random" ? t("Shuffle again") : undefined;
+  const popularitySortDetail =
+    sort === "popularity" ? (sortOrder === "desc" ? t("Highest") : t("Lowest")) : undefined;
 
   const actions: ActionItem[] = useMemo(
     () => [
@@ -166,6 +180,27 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         run: onToggleFraming,
       },
       {
+        id: "sort-date",
+        label: t("Sort by date"),
+        detail: dateSortDetail,
+        icon: Clock,
+        run: () => onSelectSort("date"),
+      },
+      {
+        id: "sort-random",
+        label: t("Shuffle wallpapers"),
+        detail: randomSortDetail,
+        icon: Shuffle,
+        run: () => onSelectSort("random"),
+      },
+      {
+        id: "sort-popularity",
+        label: t("Sort by popularity"),
+        detail: popularitySortDetail,
+        icon: Flame,
+        run: () => onSelectSort("popularity"),
+      },
+      {
         id: "rotation",
         label: rotationOff
           ? t("Configure Auto Rotation")
@@ -193,6 +228,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       t,
       densityLabel,
       framingLabel,
+      dateSortDetail,
+      randomSortDetail,
+      popularitySortDetail,
       rotationOff,
       rotationPaused,
       onNextWallpaper,
@@ -201,6 +239,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       onSelectMode,
       onCycleDensity,
       onToggleFraming,
+      onSelectSort,
       onToggleRotation,
       onRetrainModel,
       onOpenSettings,

@@ -4,6 +4,7 @@ import type {
   DiskUsageResponse,
   FilterStrategy,
   GalleryMode,
+  GallerySort,
   ImageItem,
   LanguagePreference,
   MonitorInfo,
@@ -11,6 +12,7 @@ import type {
   Purity,
   ReviewCandidateItem,
   SearchResponse,
+  SortOrder,
   StatusResponse,
   UpdateCheckResponse,
 } from "../shared/types";
@@ -23,6 +25,7 @@ import { NowStage } from "./components/NowStage";
 import { useAmbient } from "./lib/ambient";
 import {
   loadGalleryPreferences,
+  nextRandomSeed,
   saveGalleryPreferences,
   type GalleryDensity,
   type GalleryPreferences,
@@ -113,6 +116,7 @@ export const App: React.FC = () => {
   const [galleryPrefs, setGalleryPrefs] = useState<GalleryPreferences>(() =>
     loadGalleryPreferences(),
   );
+  const [sortSeed, setSortSeed] = useState<number>(() => nextRandomSeed());
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [refreshToken, setRefreshToken] = useState<number>(0);
 
@@ -163,6 +167,46 @@ export const App: React.FC = () => {
         ...prev,
         framing: prev.framing === "matte" ? "fill" : "matte",
       };
+      saveGalleryPreferences(next);
+      return next;
+    });
+  }, []);
+
+  const handleSelectSort = useCallback((nextSort: GallerySort) => {
+    if (nextSort === "random") {
+      setSortSeed((prev) => nextRandomSeed(prev));
+      setGalleryPrefs((prev) => {
+        if (prev.sort === "random") return prev;
+        const next: GalleryPreferences = { ...prev, sort: "random" };
+        saveGalleryPreferences(next);
+        return next;
+      });
+      return;
+    }
+    setGalleryPrefs((prev) => {
+      const next: GalleryPreferences =
+        prev.sort === nextSort
+          ? { ...prev, order: prev.order === "desc" ? "asc" : "desc" }
+          : { ...prev, sort: nextSort, order: "desc" };
+      saveGalleryPreferences(next);
+      return next;
+    });
+  }, []);
+
+  const handleChangeSortOrder = useCallback((order: SortOrder) => {
+    setGalleryPrefs((prev) => {
+      if (prev.order === order) return prev;
+      const next: GalleryPreferences = { ...prev, order };
+      saveGalleryPreferences(next);
+      return next;
+    });
+  }, []);
+
+  const handleReshuffle = useCallback(() => {
+    setSortSeed((prev) => nextRandomSeed(prev));
+    setGalleryPrefs((prev) => {
+      if (prev.sort === "random") return prev;
+      const next: GalleryPreferences = { ...prev, sort: "random" };
       saveGalleryPreferences(next);
       return next;
     });
@@ -1346,6 +1390,9 @@ export const App: React.FC = () => {
         onClearSearch={handleClearSearch}
         galleryPrefs={galleryPrefs}
         onChangeGalleryPrefs={handleChangeGalleryPrefs}
+        onSelectSort={handleSelectSort}
+        onChangeSortOrder={handleChangeSortOrder}
+        onReshuffle={handleReshuffle}
         onOpenCommandPalette={() => setCommandPaletteOpen(true)}
       />
 
@@ -1436,6 +1483,9 @@ export const App: React.FC = () => {
                 orientation={activeOrientation}
                 density={galleryPrefs.density}
                 framing={galleryPrefs.framing}
+                sort={galleryPrefs.sort}
+                sortOrder={galleryPrefs.order}
+                sortSeed={sortSeed}
                 activeImagePath={activeMonitor?.current_image ?? null}
                 searchQuery={searchQuery}
                 searchMatches={searchMatches}
@@ -1573,6 +1623,8 @@ export const App: React.FC = () => {
         mode={mode}
         density={galleryPrefs.density}
         framing={galleryPrefs.framing}
+        sort={galleryPrefs.sort}
+        sortOrder={galleryPrefs.order}
         rotationOff={
           (config?.interval_min ?? 5) <= 0 ||
           (!status?.auto_rotation && !status?.rotation_paused)
@@ -1593,6 +1645,11 @@ export const App: React.FC = () => {
         onToggleRotation={() => void handleRotationButton()}
         onCycleDensity={handleCycleDensity}
         onToggleFraming={handleToggleFraming}
+        onSelectSort={(nextSort) => {
+          if (view === "settings") closeSettingsRevertingPreview();
+          if (mode !== "pool" && mode !== "favorites") setMode("pool");
+          handleSelectSort(nextSort);
+        }}
         onRetrainModel={() => void handleRetrainFromPalette()}
       />
 

@@ -4,6 +4,8 @@ export type LanguagePreference = "auto" | "en" | "zh";
 export type FilterStrategy = "rules" | "model" | "rules+model";
 export type ResizeMode = "crop" | "fit" | "stretch" | "no";
 export type GalleryMode = "pool" | "favorites" | "trash" | "model-review";
+export type GallerySort = "date" | "random" | "popularity";
+export type SortOrder = "desc" | "asc";
 
 export interface MonitorConfig {
   name: string;
@@ -344,6 +346,9 @@ export interface WayperBridge {
     orient: string;
     offset: number;
     limit: number;
+    sort?: GallerySort;
+    order?: SortOrder;
+    seed?: number;
   }) => Promise<ImagePage>;
   getImageMetadata: (filenameOrPath: string) => Promise<ImageMetadata | null>;
   setWallpaper: (monitor: string, imagePath: string) => Promise<{ status: "ok"; monitor: string; current_image: string }>;

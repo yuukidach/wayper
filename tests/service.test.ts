@@ -6,6 +6,7 @@ import {
   startControlServer,
   trySendControlAction,
 } from "../src/core/control-ipc";
+import { saveMetadataBatch } from "../src/core/pool";
 import { ServiceError, WayperService } from "../src/core/service";
 import { queueModelReviewItem } from "../src/core/preference/review";
 import { listBlacklist, readMode } from "../src/core/state";
@@ -237,6 +238,141 @@ describe("desktop service", () => {
         path.join(sandbox.downloadDir, ".previews", "sfw", "landscape", "wallhaven-hld001.jpg"),
       ),
     ).toBe(true);
+  });
+
+  it("sorts gallery pages by date, seeded random, and Wallhaven popularity", async () => {
+    const imgA = sandbox.addImage("sfw", "landscape", "wallhaven-aaa001.png");
+    const imgB = sandbox.addImage("sfw", "landscape", "wallhaven-bbb002.png");
+    const imgC = sandbox.addImage("sfw", "landscape", "wallhaven-ccc003.png");
+    const imgLocal = sandbox.addImage("sfw", "landscape", "custom-local.png");
+
+    fs.utimesSync(imgA, new Date(1_000_000), new Date(1_000_000));
+    fs.utimesSync(imgB, new Date(2_000_000), new Date(2_000_000));
+    fs.utimesSync(imgC, new Date(3_000_000), new Date(3_000_000));
+    fs.utimesSync(imgLocal, new Date(4_000_000), new Date(4_000_000));
+
+    saveMetadataBatch(sandbox.config(), {
+      "wallhaven-aaa001.png": { favorites: 520, views: 9_000, purity: "sfw" },
+      "wallhaven-bbb002.png": { favorites: 120, views: 8_500, purity: "sfw" },
+      "wallhaven-ccc003.png": { favorites: 120, views: 15_000, purity: "sfw" },
+    });
+
+    // Date descending (default) and ascending
+    const newest = service.getImagesPage({ mode: "pool", purity: "sfw", orient: "landscape" });
+    expect(newest.items.map((item) => item.name)).toEqual([
+      "custom-local.png",
+      "wallhaven-ccc003.png",
+      "wallhaven-bbb002.png",
+      "wallhaven-aaa001.png",
+    ]);
+
+    const oldest = service.getImagesPage({
+      mode: "pool",
+      purity: "sfw",
+      orient: "landscape",
+      sort: "date",
+      order: "asc",
+    });
+    expect(oldest.items.map((item) => item.name)).toEqual([
+      "wallhaven-aaa001.png",
+      "wallhaven-bbb002.png",
+      "wallhaven-ccc003.png",
+      "custom-local.png",
+    ]);
+
+    // Popularity descending and ascending: favorites primary, views secondary, missing metadata last
+    const mostPopular = service.getImagesPage({
+      mode: "pool",
+      purity: "sfw",
+      orient: "landscape",
+      sort: "popularity",
+      order: "desc",
+    });
+    expect(mostPopular.items.map((item) => item.name)).toEqual([
+      "wallhaven-aaa001.png",
+      "wallhaven-ccc003.png",
+      "wallhaven-bbb002.png",
+      "custom-local.png",
+    ]);
+
+    const leastPopular = service.getImagesPage({
+      mode: "pool",
+      purity: "sfw",
+      orient: "landscape",
+      sort: "popularity",
+      order: "asc",
+    });
+    expect(leastPopular.items.map((item) => item.name)).toEqual([
+      "wallhaven-bbb002.png",
+      "wallhaven-ccc003.png",
+      "wallhaven-aaa001.png",
+      "custom-local.png",
+    ]);
+
+    // Seeded random: stable pagination across pages, distinct permutation on reshuffle,
+    // and stable relative order of remaining items after removing one card.
+    for (let idx = 0; idx < 8; idx += 1) {
+      sandbox.addImage("sfw", "landscape", `wallhaven-rnd00${idx}.png`);
+    }
+    const seedOneFull = service.getImagesPage({
+      mode: "pool",
+      purity: "sfw",
+      orient: "landscape",
+      sort: "random",
+      seed: 42,
+      offset: 0,
+      limit: 50,
+    });
+    const seedOnePage1 = service.getImagesPage({
+      mode: "pool",
+      purity: "sfw",
+      orient: "landscape",
+      sort: "random",
+      seed: 42,
+      offset: 0,
+      limit: 5,
+    });
+    const seedOnePage2 = service.getImagesPage({
+      mode: "pool",
+      purity: "sfw",
+      orient: "landscape",
+      sort: "random",
+      seed: 42,
+      offset: 5,
+      limit: 50,
+    });
+    expect([
+      ...seedOnePage1.items.map((item) => item.name),
+      ...seedOnePage2.items.map((item) => item.name),
+    ]).toEqual(seedOneFull.items.map((item) => item.name));
+
+    const seedTwoFull = service.getImagesPage({
+      mode: "pool",
+      purity: "sfw",
+      orient: "landscape",
+      sort: "random",
+      seed: 9001,
+      offset: 0,
+      limit: 50,
+    });
+    expect(seedTwoFull.items.map((item) => item.name)).not.toEqual(
+      seedOneFull.items.map((item) => item.name),
+    );
+
+    const removed = seedOneFull.items[2];
+    await service.dislikeImage(removed.path);
+    const afterRemoval = service.getImagesPage({
+      mode: "pool",
+      purity: "sfw",
+      orient: "landscape",
+      sort: "random",
+      seed: 42,
+      offset: 0,
+      limit: 50,
+    });
+    expect(afterRemoval.items.map((item) => item.name)).toEqual(
+      seedOneFull.items.filter((item) => item.name !== removed.name).map((item) => item.name),
+    );
   });
 });
 

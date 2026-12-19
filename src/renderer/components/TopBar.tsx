@@ -1,12 +1,20 @@
 import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import {
+  ArrowDown,
   ArrowDownToLine,
+  ArrowUp,
+  ArrowUpDown,
   AtSign,
+  Check,
+  Clock,
   Command,
+  Flame,
   Hash,
   Keyboard,
+  RefreshCw,
   Search,
   Settings2,
+  Shuffle,
   SlidersHorizontal,
   X,
 } from "lucide-react";
@@ -17,8 +25,10 @@ import type {
   DiskUsageResponse,
   FilterStrategy,
   GalleryMode,
+  GallerySort,
   Purity,
   SearchResponse,
+  SortOrder,
   StatusResponse,
   UpdateCheckResponse,
 } from "../../shared/types";
@@ -71,6 +81,9 @@ interface TopBarProps {
   onClearSearch: () => void;
   galleryPrefs: GalleryPreferences;
   onChangeGalleryPrefs: (next: GalleryPreferences) => void;
+  onSelectSort: (sort: GallerySort) => void;
+  onChangeSortOrder: (order: SortOrder) => void;
+  onReshuffle: () => void;
   onOpenCommandPalette: () => void;
 }
 
@@ -124,6 +137,9 @@ export const TopBar = forwardRef<TopBarHandle, TopBarProps>(function TopBar(
     onClearSearch,
     galleryPrefs,
     onChangeGalleryPrefs,
+    onSelectSort,
+    onChangeSortOrder,
+    onReshuffle,
     onOpenCommandPalette,
   },
   ref,
@@ -283,33 +299,49 @@ export const TopBar = forwardRef<TopBarHandle, TopBarProps>(function TopBar(
 
   const [filtersOpen, setFiltersOpen] = useState(false);
   const filtersRef = useRef<HTMLDivElement | null>(null);
+  const [sortOpen, setSortOpen] = useState(false);
+  const [shuffleSpin, setShuffleSpin] = useState(0);
+  const sortRef = useRef<HTMLDivElement | null>(null);
 
   useImperativeHandle(
     ref,
-    () => ({ toggleViewOptions: () => setFiltersOpen((open) => !open) }),
+    () => ({
+      toggleViewOptions: () => {
+        setSortOpen(false);
+        setFiltersOpen((open) => !open);
+      },
+    }),
     [],
   );
 
   useEffect(() => {
-    if (purityHint) setFiltersOpen(true);
+    if (purityHint) {
+      setSortOpen(false);
+      setFiltersOpen(true);
+    }
   }, [purityHint]);
 
   useEffect(() => {
     setFiltersOpen(false);
+    setSortOpen(false);
     setOpenDropdown(false);
   }, [mode, view, overlayOpen]);
 
   useEffect(() => {
-    if (!filtersOpen) return;
+    if (!filtersOpen && !sortOpen) return;
     const onPointerDown = (event: MouseEvent) => {
-      if (filtersRef.current && !filtersRef.current.contains(event.target as Node)) {
+      if (filtersOpen && filtersRef.current && !filtersRef.current.contains(event.target as Node)) {
         setFiltersOpen(false);
+      }
+      if (sortOpen && sortRef.current && !sortRef.current.contains(event.target as Node)) {
+        setSortOpen(false);
       }
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.stopPropagation();
         setFiltersOpen(false);
+        setSortOpen(false);
       }
     };
     document.addEventListener("mousedown", onPointerDown);
@@ -318,7 +350,7 @@ export const TopBar = forwardRef<TopBarHandle, TopBarProps>(function TopBar(
       document.removeEventListener("mousedown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown, true);
     };
-  }, [filtersOpen]);
+  }, [filtersOpen, sortOpen]);
 
   const reviewTotal = heldCount + recommendedCount;
   const navItems: Array<{
@@ -354,6 +386,49 @@ export const TopBar = forwardRef<TopBarHandle, TopBarProps>(function TopBar(
     { value: "fill", label: t("Fill") },
     { value: "matte", label: t("Matte") },
   ];
+  const sortItems: Array<{
+    value: GallerySort;
+    label: string;
+    icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
+  }> = [
+    { value: "date", label: t("Date"), icon: Clock },
+    { value: "random", label: t("Random"), icon: Shuffle },
+    { value: "popularity", label: t("Popularity"), icon: Flame },
+  ];
+  const sortOrderItems: Array<{ value: SortOrder; label: string }> =
+    galleryPrefs.sort === "popularity"
+      ? [
+          { value: "desc", label: t("Highest") },
+          { value: "asc", label: t("Lowest") },
+        ]
+      : [
+          { value: "desc", label: t("Newest") },
+          { value: "asc", label: t("Oldest") },
+        ];
+  const isGalleryMode = mode === "pool" || mode === "favorites";
+  const isDefaultSort = galleryPrefs.sort === "date" && galleryPrefs.order === "desc";
+  const sortSummaryLabel =
+    galleryPrefs.sort === "random"
+      ? `${t("Sort")}: ${t("Random")}`
+      : galleryPrefs.sort === "popularity"
+        ? `${t("Sort")}: ${t("Popularity")} (${galleryPrefs.order === "desc" ? t("Highest") : t("Lowest")})`
+        : `${t("Sort")}: ${t("Date")} (${galleryPrefs.order === "desc" ? t("Newest") : t("Oldest")})`;
+  const activeSortChipLabel =
+    galleryPrefs.sort === "random"
+      ? t("Random")
+      : galleryPrefs.sort === "popularity"
+        ? t("Popular")
+        : t("Oldest");
+  const ActiveSortIcon =
+    galleryPrefs.sort === "random"
+      ? Shuffle
+      : galleryPrefs.sort === "popularity"
+        ? Flame
+        : Clock;
+  const triggerReshuffle = () => {
+    setShuffleSpin((count) => count + 1);
+    onReshuffle();
+  };
 
   const usedMb = diskUsage?.used_mb ?? 0;
   const quotaMb = diskUsage?.quota_mb ?? config?.quota_mb ?? 4000;
@@ -541,10 +616,188 @@ export const TopBar = forwardRef<TopBarHandle, TopBarProps>(function TopBar(
           </button>
         )}
 
+        {isGalleryMode && (
+          <div ref={sortRef} className="relative shrink-0">
+            {isDefaultSort ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setFiltersOpen(false);
+                  setSortOpen((open) => !open);
+                }}
+                title={sortSummaryLabel}
+                aria-label={sortSummaryLabel}
+                aria-expanded={sortOpen}
+                className={`${ICON_BUTTON} ${sortOpen ? "bg-white/[0.1] text-ink" : ""}`}
+              >
+                <ArrowUpDown className="h-4 w-4" strokeWidth={1.75} />
+              </button>
+            ) : (
+              <div
+                className={`mr-1 flex h-8 shrink-0 items-center rounded-full shadow-[inset_0_0_0_1px_rgb(255_255_255/0.065)] transition-colors ${
+                  sortOpen ? "bg-white/[0.13] text-ink" : "bg-white/[0.08] text-ink"
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFiltersOpen(false);
+                    setSortOpen((open) => !open);
+                  }}
+                  title={sortSummaryLabel}
+                  aria-label={sortSummaryLabel}
+                  aria-expanded={sortOpen}
+                  className="flex h-full items-center gap-1.5 rounded-l-full pr-2 pl-2.5 text-[12.5px] font-medium text-ink transition-colors hover:bg-white/[0.07]"
+                >
+                  <ActiveSortIcon className="h-3.5 w-3.5 shrink-0 text-ink-2" strokeWidth={1.85} />
+                  <span className="max-[920px]:hidden">{activeSortChipLabel}</span>
+                </button>
+                <span aria-hidden="true" className="h-3.5 w-px bg-white/[0.11]" />
+                {galleryPrefs.sort === "random" ? (
+                  <button
+                    type="button"
+                    onClick={triggerReshuffle}
+                    title={t("Shuffle again")}
+                    aria-label={t("Shuffle again")}
+                    className="flex h-full w-7 items-center justify-center rounded-r-full text-ink-2 transition-colors hover:bg-white/[0.09] hover:text-ink"
+                  >
+                    <RefreshCw
+                      className="h-3.5 w-3.5 transition-transform duration-300"
+                      style={{ transform: `rotate(${shuffleSpin * 180}deg)` }}
+                      strokeWidth={1.8}
+                    />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeSortOrder(galleryPrefs.order === "desc" ? "asc" : "desc")
+                    }
+                    title={t("Toggle sort order")}
+                    aria-label={t("Toggle sort order")}
+                    className="flex h-full w-7 items-center justify-center rounded-r-full text-ink-2 transition-colors hover:bg-white/[0.09] hover:text-ink"
+                  >
+                    {galleryPrefs.order === "desc" ? (
+                      <ArrowDown className="h-3.5 w-3.5" strokeWidth={1.85} />
+                    ) : (
+                      <ArrowUp className="h-3.5 w-3.5" strokeWidth={1.85} />
+                    )}
+                  </button>
+                )}
+              </div>
+            )}
+
+            <AnimatePresence>
+              {sortOpen && (
+                <motion.div
+                  initial={{ opacity: 0, y: -6, scale: 0.97 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -4, scale: 0.98 }}
+                  transition={motionTransition.fast}
+                  style={{ transformOrigin: "top right" }}
+                  className="glass absolute top-[calc(100%+8px)] right-0 z-40 flex w-[216px] flex-col gap-2 rounded-2xl p-2"
+                >
+                  <div role="radiogroup" aria-label={t("Sort")} className="flex flex-col gap-0.5">
+                    {sortItems.map((item) => {
+                      const selected = galleryPrefs.sort === item.value;
+                      const Icon = item.icon;
+                      return (
+                        <button
+                          key={item.value}
+                          type="button"
+                          role="radio"
+                          aria-checked={selected}
+                          onClick={() => {
+                            if (item.value === "random" && selected) {
+                              setShuffleSpin((count) => count + 1);
+                            }
+                            onSelectSort(item.value);
+                          }}
+                          className={`flex h-[34px] w-full items-center justify-between gap-2.5 rounded-xl px-2.5 text-left text-[13px] font-medium transition-colors ${
+                            selected
+                              ? "bg-white/[0.11] text-ink"
+                              : "text-ink-2 hover:bg-white/[0.06] hover:text-ink"
+                          }`}
+                        >
+                          <span className="flex items-center gap-2.5">
+                            <Icon
+                              className={`h-3.5 w-3.5 shrink-0 ${
+                                selected ? "text-ink" : "text-ink-3"
+                              }`}
+                              strokeWidth={1.75}
+                            />
+                            <span>{item.label}</span>
+                          </span>
+                          {selected && (
+                            <Check className="h-3.5 w-3.5 shrink-0 text-ink" strokeWidth={2.2} />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="border-t border-white/[0.07] pt-2">
+                    {galleryPrefs.sort === "random" ? (
+                      <button
+                        type="button"
+                        onClick={triggerReshuffle}
+                        className="flex h-8 w-full items-center justify-center gap-1.5 rounded-xl bg-white/[0.055] text-[12.5px] font-medium text-ink-2 transition-colors hover:bg-white/[0.11] hover:text-ink"
+                      >
+                        <RefreshCw
+                          className="h-3.5 w-3.5 transition-transform duration-300"
+                          style={{ transform: `rotate(${shuffleSpin * 180}deg)` }}
+                          strokeWidth={1.75}
+                        />
+                        <span>{t("Shuffle again")}</span>
+                      </button>
+                    ) : (
+                      <div
+                        role="radiogroup"
+                        aria-label={t("Toggle sort order")}
+                        className="grid grid-cols-2 gap-0.5 rounded-xl bg-white/[0.05] p-0.5"
+                      >
+                        {sortOrderItems.map((item) => {
+                          const selected = galleryPrefs.order === item.value;
+                          const OrderIcon = item.value === "desc" ? ArrowDown : ArrowUp;
+                          return (
+                            <button
+                              key={item.value}
+                              type="button"
+                              role="radio"
+                              aria-checked={selected}
+                              onClick={() => onChangeSortOrder(item.value)}
+                              className={`relative flex h-8 items-center justify-center gap-1 rounded-[10px] text-[12.5px] font-medium transition-colors ${
+                                selected ? "text-ink" : "text-ink-3 hover:text-ink-2"
+                              }`}
+                            >
+                              {selected && (
+                                <motion.span
+                                  layoutId="sort-order-pill"
+                                  className="absolute inset-0 rounded-[10px] bg-white/[0.13] shadow-[0_1px_2px_rgb(0_0_0/0.4)]"
+                                  transition={motionTransition.select}
+                                />
+                              )}
+                              <OrderIcon className="relative h-3 w-3" strokeWidth={2} />
+                              <span className="relative">{item.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+        )}
+
         <div ref={filtersRef} className="relative shrink-0">
           <button
             type="button"
-            onClick={() => setFiltersOpen((open) => !open)}
+            onClick={() => {
+              setSortOpen(false);
+              setFiltersOpen((open) => !open);
+            }}
             title={`${t("View options")} [F4]`}
             aria-label={t("View options")}
             aria-expanded={filtersOpen}
