@@ -127,6 +127,8 @@ export const App: React.FC = () => {
   const toastSeqRef = useRef(0);
   const lightboxRequestRef = useRef(0);
   const pendingLightboxRef = useRef(false);
+  const lightboxRef = useRef<LightboxSession | null>(null);
+  lightboxRef.current = lightbox;
   const reviewPrefetchSeqRef = useRef(0);
   const bootCompletedRef = useRef(false);
   const modeRef = useRef(mode);
@@ -182,11 +184,47 @@ export const App: React.FC = () => {
     setToasts((prev) => prev.filter((item) => item.id !== id));
   }, []);
 
+  const syncLightboxOrigin = useCallback(
+    (session: LightboxSession, index: number, options: { moveDomFocus: boolean }): boolean => {
+      const item = session.items[index];
+      if (!item) return false;
+      switch (session.source) {
+        case "grid":
+          return (
+            gridRef.current?.focusItem(
+              { path: item.path, name: item.name, fallbackIndex: index },
+              { moveDomFocus: options.moveDomFocus, scrollBehavior: "instant" },
+            ) ?? false
+          );
+        case "trash":
+        case "drilldown":
+          return (
+            blocklistRef.current?.focusItem(
+              { path: item.path, name: item.name },
+              {
+                moveDomFocus: options.moveDomFocus,
+                scrollBehavior: "instant",
+              },
+            ) ?? false
+          );
+        case "review":
+          return reviewRef.current?.selectByPath(item.path) ?? false;
+        case "stage":
+          return false;
+      }
+    },
+    [],
+  );
+
   const closeLightbox = useCallback(() => {
+    const currentSession = lightboxRef.current;
+    if (currentSession) {
+      syncLightboxOrigin(currentSession, currentSession.index, { moveDomFocus: true });
+    }
     pendingLightboxRef.current = false;
     lightboxRequestRef.current += 1;
     setLightbox(null);
-  }, []);
+  }, [syncLightboxOrigin]);
 
   const openLightboxSession = useCallback((nextSession: LightboxSession) => {
     const currentItem = nextSession.items[nextSession.index];
@@ -770,6 +808,7 @@ export const App: React.FC = () => {
     (imagePath: string) => {
       openLightboxSession({
         context: "library",
+        source: "stage",
         index: 0,
         items: [
           {
@@ -813,6 +852,16 @@ export const App: React.FC = () => {
           });
         }
 
+        const currentSession = lightboxRef.current;
+        if (currentSession) {
+          const remaining = currentSession.items.filter((x) => x.path !== item.path);
+          const nextIdx =
+            remaining.length > 0 ? Math.min(currentSession.index, remaining.length - 1) : -1;
+          const nextItem = nextIdx >= 0 ? remaining[nextIdx] : null;
+          if (nextItem) {
+            reviewRef.current?.selectByPath(nextItem.path);
+          }
+        }
         setLightbox((prev) => {
           if (!prev) return null;
           const remaining = prev.items.filter((x) => x.path !== item.path);
@@ -1153,6 +1202,15 @@ export const App: React.FC = () => {
   const handleOpenLibraryLightbox = useCallback((item: ImageItem, items: ImageItem[]) => {
     openLightboxSession({
       context: "library",
+      source: "grid",
+      index: Math.max(0, items.findIndex((entry) => entry.path === item.path)),
+      items,
+    });
+  }, [openLightboxSession]);
+  const handleOpenDrilldownLightbox = useCallback((item: ImageItem, items: ImageItem[]) => {
+    openLightboxSession({
+      context: "library",
+      source: "drilldown",
       index: Math.max(0, items.findIndex((entry) => entry.path === item.path)),
       items,
     });
@@ -1322,6 +1380,7 @@ export const App: React.FC = () => {
                   );
                   openLightboxSession({
                     context: "review",
+                    source: "review",
                     index: idx,
                     items,
                     reviewLane: lane,
@@ -1359,11 +1418,12 @@ export const App: React.FC = () => {
                   );
                   openLightboxSession({
                     context: "trash",
+                    source: "trash",
                     index: idx,
                     items: list,
                   });
                 }}
-                onOpenLibraryLightbox={handleOpenLibraryLightbox}
+                onOpenLibraryLightbox={handleOpenDrilldownLightbox}
                 onOpenWallhaven={handleOpenWallhaven}
                 onNotify={notify}
               />

@@ -38,8 +38,11 @@ import type { ReviewLane } from "./ReviewWorkspace";
 
 export type LightboxContextKind = "library" | "trash" | "review";
 
+export type LightboxSource = "grid" | "stage" | "trash" | "drilldown" | "review";
+
 export interface LightboxSession {
   context: LightboxContextKind;
+  source: LightboxSource;
   index: number;
   items: Array<ImageItem | ReviewCandidateItem>;
   reviewLane?: ReviewLane;
@@ -125,15 +128,44 @@ const LightboxView: React.FC<Omit<LightboxProps, "session"> & { session: Lightbo
     Boolean(inspectorOpen && entered && isPresent),
   );
 
+  const previousFocusRef = useRef<Element | null>(null);
+  const initialPathRef = useRef<string | null>(current?.path ?? null);
+  const currentPathRef = useRef<string | null>(current?.path ?? null);
+  currentPathRef.current = current?.path ?? null;
+  const focusRestoredRef = useRef(false);
+
+  const restoreFocusIfStillInDialog = useCallback(() => {
+    if (focusRestoredRef.current) return;
+    focusRestoredRef.current = true;
+    const dialog = dialogRef.current;
+    const active = document.activeElement;
+    const stillInDialog =
+      !active || active === document.body || (dialog !== null && dialog.contains(active));
+    const previous = previousFocusRef.current;
+    if (
+      stillInDialog &&
+      currentPathRef.current === initialPathRef.current &&
+      previous instanceof HTMLElement &&
+      previous.isConnected
+    ) {
+      previous.focus({ preventScroll: true });
+    }
+  }, []);
+
   useEffect(() => {
-    const previousFocus = document.activeElement;
+    previousFocusRef.current = document.activeElement;
+    focusRestoredRef.current = false;
     dialogRef.current?.focus({ preventScroll: true });
     return () => {
-      if (previousFocus instanceof HTMLElement && previousFocus.isConnected) {
-        previousFocus.focus({ preventScroll: true });
-      }
+      restoreFocusIfStillInDialog();
     };
-  }, []);
+  }, [restoreFocusIfStillInDialog]);
+
+  useEffect(() => {
+    if (!isPresent) {
+      restoreFocusIfStillInDialog();
+    }
+  }, [isPresent, restoreFocusIfStillInDialog]);
 
   useLayoutEffect(() => {
     zoomRef.current = { scale: 1, pan: { x: 0, y: 0 } };
